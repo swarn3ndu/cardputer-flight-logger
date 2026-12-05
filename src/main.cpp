@@ -337,7 +337,7 @@ void readSensors() {
     snprintf(live.date,sizeof(live.date),"%04u-%02u-%02u",gps.date.year(),gps.date.month(),gps.date.day());
     snprintf(live.clock,sizeof(live.clock),"%02u:%02u:%02u",gps.time.hour(),gps.time.minute(),gps.time.second());
   } else {strlcpy(live.date,"uptime",sizeof(live.date));snprintf(live.clock,sizeof(live.clock),"%02u:%02u:%02u",unsigned((now/3600000)%100),unsigned((now/60000)%60),unsigned((now/1000)%60));}
-  if(M5Cardputer.Imu.update()) {float ax,ay,az;M5Cardputer.Imu.getAccelData(&ax,&ay,&az);live.g=sqrtf(ax*ax+ay*ay+az*az);live.imu=true;}
+if(M5.Imu.update()) {float ax,ay,az;M5.Imu.getAccelData(&ax,&ay,&az);live.g=sqrtf(ax*ax+ay*ay+az*az);live.imu=true;}
   xQueueOverwrite(telemetryQueue,&live);
 }
 String fit(String text,int width) {
@@ -455,7 +455,7 @@ void inputs() {
     lastInput=now;M5Cardputer.Display.setBrightness(60);
     if(screenAsleep){screenAsleep=false;dirty=true;return;}
     auto keys=M5Cardputer.Keyboard.keysState();
-    if(keys.backspace)key(8);else if(keys.enter)key('\n');else if(keys.esc)key(27);else for(char c:keys.word)key(c);
+    if(keys.del)key(8);else if(keys.enter)key('\n');else for(char c:keys.word)key(c=='`'?27:c);
     dirty=true;
   }
   uint32_t idle=now-lastInput;

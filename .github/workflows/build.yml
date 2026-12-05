@@ -1,0 +1,33 @@
+name: Build Cardputer ADV Firmware
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Compile Firmware
+        run: pio run
+
+      - name: Rename Binary for M5Launcher
+        run: cp .pio/build/m5stack-stamps3/firmware.bin FlightLogger.bin
+
+      - name: Upload M5Launcher .bin Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlightLogger-M5Launcher-Bin
+          path: FlightLogger.bin

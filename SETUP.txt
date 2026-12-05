@@ -1,0 +1,71 @@
+FlightLogger -- Cardputer ADV Arduino sketch
+
+Open FlightLogger.ino in Arduino IDE 2.x. Keep the folder and sketch named FlightLogger.
+
+LIBRARIES (Library Manager exact search names)
+- M5Cardputer (M5Stack); use a release supporting Cardputer ADV.
+- M5Unified (M5Stack)
+- M5GFX (M5Stack)
+- TinyGPSPlus (Mikal Hart)
+Accept dependency installation. SD, SPI, WiFi, BLEDevice and BLEScan come from the ESP32 board package. Do not install the old standalone ESP32 BLE Arduino library or substitute NimBLE.
+
+BOARD PACKAGE AND TOOLS
+Add https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json in File > Preferences > Additional Boards Manager URLs. Install M5Stack in Boards Manager, using an Arduino-ESP32 3.2.x based release with ADV support (M5 documentation specifies M5Stack board package >=3.2.2). The sketch explicitly rejects other core minor versions because later BLE APIs differ.
+Tools > Board: M5Cardputer (M5StampS3 is an alternative if it exposes the same partition options; M5Unified detects the ADV hardware).
+Tools > USB CDC On Boot: Enabled.
+Tools > CPU Frequency: 80MHz, if available. setup() also explicitly requests 80MHz.
+Tools > Flash Size: 8MB, matching the ADV module.
+Tools > PSRAM: Disabled (do not assume PSRAM exists).
+Tools > Partition Scheme: Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS), min_spiffs.csv. Some package versions label it "Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)". The actual upstream 3.2.1 CSV reserves 0x1E0000 = 1,966,080 bytes per app and 128KiB SPIFFS, so trust the CSV rather than the label. If the binary exceeds the app limit, this scheme cannot fit it; do not bypass the size error.
+Select the device COM port for USB use; exporting does not require a connected device.
+
+EXPORT FOR M5LAUNCHER
+1. Open FlightLogger.ino and click Verify. Resolve library/version errors before proceeding.
+2. Confirm the compiler's reported application size is <=1,966,080 bytes.
+3. Sketch > Export Compiled Binary (Ctrl+Alt+S).
+4. Sketch > Show Sketch Folder. IDE 2.x usually places exports in build/<board identifier>/ under that folder; older IDE versions put them beside the sketch. Find FlightLogger.ino.bin.
+5. Copy FlightLogger.ino.bin to the SD card root. Select the application image, not .bootloader.bin, .partitions.bin, or .merged.bin.
+6. Insert the SD card, boot M5Launcher, select the binary, install/run using its application-image workflow.
+7. All application files are created under /trips/.
+
+Selecting min_spiffs controls the compiled image limit and the partition table for direct USB flashing. Copying an app-only .bin does NOT replace M5Launcher's installed partition table. Check the installed launcher's target slot capacity and firmware instructions. This selection cannot guarantee that an arbitrary Wi-Fi + BLE binary fits, or guarantee successful flashing. Q flushes/saves then calls ESP.restart(); it does not change the boot partition. Whether reboot opens the launcher or requires holding its boot/menu button depends on the installed M5Launcher build.
+
+HARDWARE
+GPS UART: Serial1, 9600 8N1, RX GPIO1, TX GPIO2, common ground, compatible 3.3V UART levels. SD SPI: SCK40 MISO39 MOSI14 CS12. Display: 240x135, rotation1. BtnA is physical G0.
+
+CONTROLS
+, / : previous/next page; ; . : up/down; Enter: open.
+Backspace or backtick: back. Escape is also supported by current M5Cardputer.
+Page 2: S start/resume, P pause, X stop/save.
+Q at a top-level page: save then restart. Failed saves prevent restart.
+G0: toggle screen. Any keyboard key wakes and is consumed on wake.
+Inspector: ; or . switches its two detail screens.
+
+DESIGN AND DATA
+loop() polls input, drains a bounded amount of GPS UART, samples IMU, and renders. It takes no blocking locks and makes no SD/radio calls. It yields one RTOS tick to service idle/watchdog tasks; physical latency also depends on the M5 drivers and sprite transfer. Scanning and filesystem work run in a worker task on core0. Trip commands are queued and can wait for storage I/O or the BLE window to complete. This is responsive firmware, not a hard real-time latency guarantee.
+
+All drawing uses a single 240x135 8-bit sprite, pushed once per frame; text size remains 1. Font2 and FreeSansBold12pt7b are the requested built-in fonts. Their native rasterization is determined by M5GFX; these names do not imply every glyph is anti-aliased. Long strings use measured truncation. The header uses CHG/BAT; narrow fields may truncate at extreme values.
+
+GPS fixes expire after three seconds. Missing GPS leaves telemetry/logging operational with uptime_ms; UTC and coordinates are empty in CSV. Distance and altitude require valid GPS; IMU is not used for inertial dead reckoning. Distance rejects >400m/s jumps and speed below3km/h. Average speed is GPS-derived distance divided by active recording duration, including periods without a fix. Pauses are excluded. Accelerometer magnitude includes gravity and requires calibration for quantitative measurements.
+
+Wi-Fi passive scan then BLE passive scan, with no simultaneous scans. Wi-Fi is turned off between scan cycles. BLE is stopped by an independent 1.5s esp_timer deadline even if the worker is busy with SD. Scan start/stop requests have controller scheduling latency. Cycle starts are at least5s apart recording, 10s idle/paused; long I/O/scan work can extend these intervals. Keeping Bluetooth initialized trades some idle power for responsiveness. Brightness60, dim15 after30s, off after60s; background work continues. These are power-saving measures, not a measured runtime claim.
+
+T##########.csv: append-only mixed TELEM/SIG rows, 17 columns.
+T##########.sum: one CSV summary row: id,date,active_duration_ms,distance_km,max_altitude_m,unique_wifi,unique_ble,telemetry_samples.
+T##########.idx: newline-separated radio+MAC keys for exact per-trip deduplication independent of cache eviction.
+T##########.tmp: summary staging file. sequence: monotonic trip naming helper.
+The UI shows the newest64 summaries; all older files remain on SD.
+Live cache is capped at280 combined Wi-Fi/BLE entries. Its sightings/peak are since admission; eviction resets those live statistics. BLE uses a bounded callback queue, no unbounded library discovery map, and one accepted observation per address per window. Overflow is explicitly reported; passive scans do not guarantee discovery of every device. Unique trip counts cover successfully accepted/logged signatures, not physical people or guaranteed distinct hardware. Random MAC addresses can change.
+Manufacturer mappings are hints. BLE manufacturer bytes are self-reported, and Wi-Fi OUIs identify a registrant. Locally administered Wi-Fi addresses and BLE addresses without manufacturer data remain unknown; device categories use question marks because they are inferred.
+
+Logs are buffered up to24KiB and flushed every30s or on stop. At300 pending unique keys, an early flush bounds RAM; high observation rates can cause earlier writes than the nominal30s. Disk index lookups are read-only and can become slower on very large trips. SD failures or buffer exhaustion pause recording and report an error. X retries saving; do not remove power before successful save. FAT and SD internal caching cannot provide power-loss atomicity; a checkpoint survives approximately the last flush, not necessarily every write. This implementation does not resume an interrupted trip after reboot. Existing checkpoint summaries and CSV remain accessible. Unexpected power loss can leave .tmp files or a damaged final CSV row.
+
+VALIDATION STATUS
+Source/API and CSV/layout invariants checked in the supplied workspace. No Arduino compiler, ESP32 SDK, or attached hardware was available, so no compiled .bin or measured hardware results are supplied. Verify in the pinned Arduino environment, then test GPS absent/present, SD removal/full-card behavior, wake controls, power use, and launcher installation before relying on it for a flight.
+
+PRIMARY REFERENCES
+https://github.com/m5stack/M5Cardputer
+https://docs.m5stack.com/en/arduino/m5cardputer/imu
+https://docs.m5stack.com/en/arduino/m5cardputer/program
+https://github.com/espressif/arduino-esp32/blob/3.2.1/libraries/BLE/src/BLEScan.h
+https://github.com/espressif/arduino-esp32/blob/3.2.1/tools/partitions/min_spiffs.csv
